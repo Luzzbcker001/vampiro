@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vampiro</title>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#160f2b;--card:#33204f;--tx:#fff4e8;--sg:#d6283f;--ou:#ffc857}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:700 18px Nunito,sans-serif}
+body.noite{background:#000;color:#444}
+body{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);user-select:none;-webkit-user-select:none}
+#app{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:14px;text-align:center}
+h1,h2,.big{font-family:'Lilita One',sans-serif;font-weight:400;margin:8px}
+h1{font-size:3rem;color:var(--sg)}.big{font-size:4rem}
+button,input{font:inherit;border:0;border-radius:14px;padding:14px 22px;margin:5px;width:100%;max-width:340px}
+button{background:var(--ou);color:#160f2b;cursor:pointer;touch-action:manipulation}
+button.sel{background:var(--sg);color:#fff}
+button:focus{outline:4px solid #fff}
+input{background:var(--tx);color:#160f2b;text-align:center}
+.row{width:100%;max-width:700px;background:var(--card);border-radius:12px;margin:4px;padding:8px 14px;display:flex;justify-content:space-between}
+.tap{width:min(60vw,240px);height:min(60vw,240px);border-radius:50%;font-size:2rem}
+.carta{width:min(80vw,300px);padding:30px 16px;border-radius:20px;background:var(--card);font:2.2rem 'Lilita One',sans-serif;margin:10px}
+#qr{background:#fff;padding:10px;border-radius:12px;margin:8px}
+canvas.tv{width:min(100%,105vh);border-radius:16px;border:4px solid var(--card)}
+#narr{position:fixed;top:10px;left:50%;transform:translateX(-50%);background:var(--ou);color:#160f2b;padding:10px 24px;border-radius:99px;font:28px 'Lilita One',sans-serif;z-index:3;max-width:96vw;text-align:center}
+#narr:empty{display:none}
+.conf{position:fixed;top:-20px;width:10px;height:18px;pointer-events:none;animation:cai 3s linear forwards}
+@keyframes cai{to{transform:translateY(110vh) rotate(720deg)}}
+</style>
+</head>
+<body>
+<div id="narr"></div><main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),app=$('app');
+const CORES=['#ff7a30','#35c2ff','#ffd23f','#6ee787','#ff6fae','#b79cff','#4ee0d0','#e8e8e8'];
+const CARGO={vampiro:'🧛 Vampiro',cacador:'🏹 Caçador',cidadao:'🏘️ Cidadão'};
+const DICA={vampiro:'Mate sem ser descoberto. Disfarce-se!',cacador:'Proteja alguém a cada noite. 3 acertos revelam o vampiro.',cidadao:'Descubra o vampiro e vote nele de dia.'};
+const COR={vampiro:'#d6283f',cacador:'#e6a817',cidadao:'#35a0d6'};
+const PREF='vampiro-v1-';
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const sala=(new URLSearchParams(location.search).get('sala')||'').toUpperCase();
+let tv=false,codigo='',meuId='',tela='',host,audio,nt,luz=1;
+
+function inicio(){
+  app.innerHTML='<h1>🧛 Vampiro</h1><p>Como você vai participar?</p><button id="bj">Jogar neste celular</button><button id="be">Espectar (TV)</button>';
+  $('bj').onclick=entrar;$('be').onclick=hospedar;
+}
+function aviso(t){app.innerHTML=`<h2>${t}</h2><button onclick="location.reload()">Tentar de novo</button>`;tela='erro'}
+function bip(f,d){if(!audio)return;const o=audio.createOscillator(),v=audio.createGain();o.frequency.value=f;v.gain.value=.08;o.connect(v);v.connect(audio.destination);o.start();o.stop(audio.currentTime+(d||.15))}
+function narra(t,f){$('narr').textContent=t;clearTimeout(nt);nt=setTimeout(()=>$('narr').textContent='',5000);bip(f||500)}
+
+/* ---------- TV (anfitrião): guarda os segredos ---------- */
+const G={cena:'lobby',fase:'',sub:'',st:0,t:0,dia:0,msg:'',p:[]},conns={};
+const vivoId=id=>G.p.some(j=>j.id===id&&j.vivo);
+function hospedar(){
+  tv=true;try{audio=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+  codigo=Array.from({length:4},()=>'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.random()*23|0]).join('');
+  app.innerHTML='<h2>Criando sala…</h2>';
+  const peer=new Peer(PREF+codigo);
+  peer.on('open',()=>{let a=Date.now();setInterval(()=>{const n=Date.now();passo((n-a)/1000);a=n;envia();desenha(pub(),null)},50)});
+  peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();hospedar()}else if(!Object.keys(conns).length)aviso('Não deu para criar a sala.')});
+  peer.on('connection',c=>{
+    c.on('data',m=>recebe(c,m));
+    c.on('close',()=>{delete conns[c.peer];const j=G.p.find(x=>x.id===c.peer);if(!j)return;
+      if(G.cena==='lobby')G.p=G.p.filter(x=>x!==j);else{j.vivo=false;narra('🚪 '+j.nome+' saiu da vila')}});
+  });
+}
+function pub(){
+  const aberto=G.fase==='dia'||G.fase==='resdia';
+  return{cena:G.cena,fase:G.fase,t:G.t,dia:G.dia,msg:G.msg,ok:G.p.filter(j=>j.vivo&&j.ok).length,
+    p:G.p.map(j=>({id:j.id,nome:j.nome,cor:j.cor,vivo:j.vivo,voto:aberto?j.voto:'',cargo:G.cena==='fim'?j.cargo:''}))};
+}
+function priv(j){
+  const v=G.p.find(x=>x.cargo==='vampiro');
+  return{cargo:j.cargo,ac:j.ac,vamp:j.ac>=3&&v?v.nome:'',vez:G.fase==='noite'&&G.sub===j.cargo&&j.vivo&&!j.ok,voto:j.voto};
+}
+function envia(){const s=pub();for(const id in conns){const j=G.p.find(x=>x.id===id);if(j&&conns[id].open)conns[id].send({s,id,pv:priv(j)})}}
+function recebe(c,m){
+  const j=G.p.find(x=>x.id===c.peer);
+  if(m.k==='entrar'&&!j){
+    if(G.cena!=='lobby'||G.p.length>=8){c.send({bloq:1});return}
+    conns[c.peer]=c;
+    G.p.push({id:c.peer,nome:String(m.nome).slice(0,10),cor:CORES.find(k=>!G.p.some(x=>x.cor===k)),vivo:true,cargo:'',voto:'',fez:false,ok:false,alvo:'',ac:0});return;
+  }
+  if(!j)return;
+  const lider=G.p[0]===j;
+  if(m.k==='iniciar'&&lider&&G.cena==='lobby'&&G.p.length>=4)inicia();
+  if(m.k==='lobby'&&lider&&G.cena==='fim'){G.cena='lobby';G.fase='';G.p.forEach(x=>x.vivo=true)}
+  if(!j.vivo||G.cena!=='jogo')return;
+  if(m.k==='voto'&&G.fase==='dia'&&(m.a==='pular'||(m.a!==j.id&&vivoId(m.a))))j.voto=m.a;
+  if(m.k==='alvo'&&G.fase==='noite'&&G.sub===j.cargo&&!j.ok&&vivoId(m.a)&&!(j.cargo==='vampiro'&&m.a===j.id)){j.alvo=m.a;j.ok=true;G.st=Math.min(G.st,2)}
+}
+function fase(f,t,msg){G.fase=f;G.t=t;if(msg){G.msg=msg;narra(msg,f==='noite'?200:600)}}
+function inicia(){
+  const o=G.p.slice().sort(()=>Math.random()-.5);
+  G.p.forEach(j=>Object.assign(j,{cargo:'cidadao',vivo:true,voto:'',fez:false,ok:false,alvo:'',ac:0}));
+  o[0].cargo='vampiro';o[1].cargo='cacador';
+  G.cena='jogo';G.dia=0;fase('cargo',12,'Olhem seus celulares: cargos secretos!');
+}
+function novoDia(){G.dia++;G.p.forEach(j=>j.voto='');fase('dia',80,'☀️ Dia '+G.dia+': discutam e votem no vampiro!')}
+function noite(){G.p.forEach(j=>{j.ok=false;j.alvo=''});G.sub='fecha';G.st=6;fase('noite',0,'🌙 A noite caiu. Todos de olhos fechados!')}
+function turnos(dt,v){
+  G.st-=dt;if(G.st>0)return;
+  if(G.sub==='fecha'||G.sub==='cacador'){
+    G.sub=G.sub==='fecha'?'cacador':'vampiro';
+    const a=G.p.find(j=>j.cargo===G.sub);G.st=a&&a.vivo?25:4+Math.random()*4;
+  }else amanhece(v);
+}
+function fimDia(v){
+  const c={};v.forEach(j=>{if(j.voto&&j.voto!=='pular')c[j.voto]=(c[j.voto]||0)+1});
+  const id=Object.keys(c).sort((a,b)=>c[b]-c[a])[0];let msg='Sem maioria: ninguém foi expulso.';
+  if(id&&c[id]>v.length/2){
+    const x=G.p.find(j=>j.id===id);x.vivo=false;
+    msg='⚖️ '+x.nome+' foi expulso! '+(x.cargo==='vampiro'?'Era o vampiro!':'Não era o vampiro...');
+  }
+  fase('resdia',6,msg);
+}
+function amanhece(v){
+  const vamp=v.find(j=>j.cargo==='vampiro'),cac=v.find(j=>j.cargo==='cacador');
+  let msg='🌅 Amanheceu: ninguém morreu esta noite.';
+  if(vamp&&vamp.alvo){
+    if(cac&&cac.alvo===vamp.alvo)cac.ac++;
+    else{const al=G.p.find(j=>j.id===vamp.alvo);if(al&&al.vivo){al.vivo=false;msg='☠️ '+al.nome+' foi encontrado morto!'}}
+  }
+  fase('manha',7,msg);
+}
+function terminou(){
+  const v=G.p.filter(j=>j.vivo);
+  if(!v.some(j=>j.cargo==='vampiro'))return fim('🏘️ A vila venceu! O vampiro caiu.');
+  if(v.length<=2)return fim('🧛 O vampiro dominou a vila!');
+  return false;
+}
+function fim(t){G.cena='fim';G.msg=t;narra(t,880);return true}
+function passo(dt){
+  if(G.cena!=='jogo')return;
+  G.t-=dt;const v=G.p.filter(j=>j.vivo),f=G.fase;
+  if(f==='cargo'&&G.t<=0)novoDia();
+  else if(f==='dia'&&(G.t<=0||v.every(j=>j.voto)))fimDia(v);
+  else if(f==='resdia'&&G.t<=0){if(!terminou())noite()}
+  else if(f==='noite')turnos(dt,v);
+  else if(f==='manha'&&G.t<=0){if(!terminou())novoDia()}
+}
+
+/* ---------- Celular ---------- */
+function entrar(){
+  app.innerHTML=`<h2>Entrar na vila</h2><input id="cod" maxlength="4" placeholder="Código da TV" value="${esc(sala)}"><input id="nome" maxlength="10" placeholder="Seu nome"><button id="ok">Entrar</button>`;
+  $('ok').onclick=()=>{
+    const cod=$('cod').value.trim().toUpperCase(),nome=$('nome').value.trim()||'Jogador';
+    if(cod.length!==4)return $('cod').focus();
+    app.innerHTML='<h2>Conectando…</h2>';
+    const peer=new Peer();
+    peer.on('error',()=>aviso('Sala não encontrada.'));
+    peer.on('open',()=>{
+      host=peer.connect(PREF+cod);
+      host.on('open',()=>host.send({k:'entrar',nome}));
+      host.on('data',m=>{if(m.bloq)return aviso('Jogo em andamento ou sala cheia.');meuId=m.id;desenha(m.s,m.pv)});
+      host.on('close',()=>aviso('A conexão com a TV caiu.'));
+    });
+  };
+}
+const vib=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+const manda=m=>host&&host.open&&host.send(m);
+
+/* ---------- Telas ---------- */
+function desenha(s,pv){
+  if(tela==='erro')return;
+  const eu=s.p.find(j=>j.id===meuId);
+  if(!tv&&!eu)return;
+  const f=s.cena==='jogo'?s.fase:s.cena;
+  const sub=!tv&&f==='noite'&&eu.vivo?(pv.vez?'p':'z'):'';
+  const lider=!tv&&s.p[0]===eu;
+  const chave=[f,s.dia,sub,eu&&eu.vivo,lider].join('|');
+  if(chave!==tela){tela=chave;monta(s,pv,eu,f,sub,lider)}
+  atualiza(s,pv,eu,f);
+}
+const linhas=s=>s.p.map(j=>`<div class="row" style="color:${j.cor}"><span>${esc(j.nome)}</span><span>${j.vivo?'':'☠️'}</span></div>`).join('');
+function monta(s,pv,eu,f,sub,lider){
+  if(tv){
+    if(f==='lobby'){
+      app.innerHTML=`<h1>🧛 Vampiro</h1><p>Entre pelo QR code ou com o código (mínimo 4 jogadores)</p><div id="qr"></div><div class="big">${codigo}</div><div id="lista" style="width:100%;max-width:500px"></div>`;
+      new QRCode($('qr'),{text:location.href.split(/[?#]/)[0]+'?sala='+codigo,width:170,height:170});
+    }else{
+      app.innerHTML='<h2 id="n"></h2><canvas id="c" class="tv" width="1000" height="600"></canvas><div id="lista" style="width:100%;max-width:700px"></div>';
+      if(f==='fim')confete();
+    }
+    return;
+  }
+  document.body.className=f==='noite'&&eu.vivo?'noite':'';
+  if(f==='manha')vib([600,200,600]);
+  if(f==='lobby'){
+    app.innerHTML=`<h2>Vila aberta</h2><div id="lista" style="width:100%;max-width:500px"></div>${lider?'<button id="go">Iniciar jogo</button>':'<p>Aguarde o líder iniciar…</p>'}`;
+    if(lider)$('go').onclick=()=>manda({k:'iniciar'});
+  }else if(f==='fim'){
+    app.innerHTML=`<h2 id="n"></h2><div id="lista" style="width:100%;max-width:500px"></div>${lider?'<button id="go">Jogar de novo</button>':''}`;
+    if(lider)$('go').onclick=()=>manda({k:'lobby'});
+  }else if(!eu.vivo){
+    app.innerHTML='<h1>☠️</h1><h2>Você morreu</h2><p>Assista pela TV e não conte nada!</p><h2 id="n"></h2>';
+  }else if(f==='cargo'){
+    app.innerHTML=`<p>Toque para ver ou esconder seu cargo</p><div class="carta" id="car">🂠 Cargo secreto</div><p id="dica"></p>`;
+    $('car').onclick=()=>{const c=pv.cargo,k=$('car'),aberto=k.dataset.a==='1';k.dataset.a=aberto?'':'1';
+      k.textContent=aberto?'🂠 Cargo secreto':CARGO[c];k.style.background=aberto?'':COR[c];$('dica').textContent=aberto?'':DICA[c]};
+  }else if(f==='dia'){
+    app.innerHTML='<h2 id="n"></h2><div id="cac"></div><div id="vt"></div><button id="pula">Não votar / pular</button><button id="ver" style="background:#33204f;color:#fff">Ver meu cargo</button><p id="meu"></p>';
+    $('vt').innerHTML=s.p.filter(j=>j.vivo&&j!==eu).map(j=>`<button data-a="${j.id}" style="background:${j.cor}">${esc(j.nome)}</button>`).join('');
+    app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>manda({k:'voto',a:b.dataset.a}));
+    $('pula').onclick=()=>manda({k:'voto',a:'pular'});
+    $('ver').onclick=()=>{const m=$('meu');m.textContent=m.textContent?'':CARGO[pv.cargo]};
+  }else if(f==='noite'){
+    if(sub==='p'){
+      vib([400,150,400]);
+      app.innerHTML=`<h2>${pv.cargo==='vampiro'?'Quem você vai atacar?':'Quem você vai proteger?'}</h2>`+s.p.filter(j=>j.vivo&&(pv.cargo!=='vampiro'||j!==eu)).map(j=>`<button data-a="${j.id}" style="background:${j.cor}">${esc(j.nome)}</button>`).join('');
+      app.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>manda({k:'alvo',a:b.dataset.a}));
+    }else app.innerHTML='<h2>🌙 Olhos fechados</h2><p>Só abra quando TODOS os celulares vibrarem.</p>';
+  }else app.innerHTML='<h2 id="n"></h2><div id="cac"></div>';
+}
+function atualiza(s,pv,eu,f){
+  const seg=Math.max(0,Math.ceil(s.t)),vivos=s.p.filter(j=>j.vivo).length,n=$('n');
+  if(f==='lobby')return $('lista')&&($('lista').innerHTML=s.p.length?linhas(s):'<p>Esperando jogadores…</p>');
+  if(f==='fim'){
+    $('lista').innerHTML=s.p.map(j=>`<div class="row" style="color:${j.cor}"><span>${esc(j.nome)}</span><span>${CARGO[j.cargo]}</span></div>`).join('');
+    if(n)n.textContent=s.msg;
+  }
+  if(tv)vila(s);
+  if(!n)return;
+  if(f==='cargo')n.textContent=tv?'Olhem seus celulares: cargos secretos!':'';
+  if(f==='dia'){
+    n.textContent=tv?`☀️ Dia ${s.dia} · ${seg}s · votem no vampiro`:`☀️ Dia ${s.dia} · ${seg}s`;
+    if(!tv)app.querySelectorAll('[data-a]').forEach(b=>b.className=pv.voto===b.dataset.a?'sel':'');
+    if(!tv)$('pula').className=pv.voto==='pular'?'sel':'';
+  }
+  if(f==='resdia'||f==='manha')n.textContent=s.msg;
+  if(f==='noite')n.textContent=tv?`🌙 Noite ${s.dia} · a vila dorme…`:'';
+  if(!eu||f==='lobby'||f==='fim')return;
+  const c=$('cac');
+  if(c)c.textContent=pv.cargo==='cacador'?(pv.vamp?'🏹 Descoberto 3/3: o vampiro é '+pv.vamp+'!':'🏹 Descoberto '+pv.ac+'/3'):'';
+  if(c&&c.textContent)c.style.cssText='background:#33204f;border-radius:12px;padding:8px 14px;margin:6px';
+}
+function confete(){for(let i=0;i<90;i++){const e=document.createElement('i');e.className='conf';e.style.cssText=`left:${Math.random()*100}%;background:${CORES[i%8]};animation-delay:${Math.random()}s`;document.body.appendChild(e);setTimeout(()=>e.remove(),4200)}}
+
+/* ---------- Vila (TV) ---------- */
+const mix=(a,b,t)=>a.map((v,i)=>(v+(b[i]-v)*t)|0),rgb=a=>'rgb('+a.join(',')+')';
+function vila(s){
+  const c=$('c');if(!c)return;const g=c.getContext('2d');
+  luz+=((s.fase==='noite'?0:s.fase==='manha'?.6:1)-luz)*.1;
+  const L=luz,n=s.p.length,t=Date.now()/400;
+  g.fillStyle=rgb(mix([12,10,42],[126,200,242],L));g.fillRect(0,0,1000,600);
+  g.fillStyle='rgba(255,255,255,'+(1-L)+')';for(let i=0;i<40;i++)g.fillRect((i*137)%1000,(i*53)%200,2,2);
+  g.fillStyle=L>.5?'#ffd23f':'#e8e8ff';g.beginPath();g.arc(900,80,38,0,7);g.fill();
+  g.fillStyle=rgb(mix([14,50,36],[76,175,80],L));g.fillRect(0,230,1000,370);
+  g.fillStyle=rgb(mix([60,45,35],[190,160,110],L));g.beginPath();g.ellipse(500,365,130,58,0,0,7);g.fill();
+  g.font='36px serif';g.textAlign='center';g.fillText(L>.5?'⛲':'🔥',500,378);
+  const votos={};s.p.forEach(j=>{if(j.voto&&j.voto!=='pular')votos[j.voto]=(votos[j.voto]||0)+1});
+  const juntos=s.fase==='dia'||s.fase==='cargo'||s.fase==='resdia';
+  s.p.forEach((j,i)=>{
+    const a=i*6.283/n-1.57,x=500+385*Math.cos(a),y=365+155*Math.sin(a);
+    g.fillStyle=j.vivo?rgb(mix([70,55,50],[217,179,140],L)):'#3a3a3a';g.fillRect(x-36,y-20,72,50);
+    g.fillStyle=j.vivo?j.cor:'#555';g.beginPath();g.moveTo(x-46,y-20);g.lineTo(x,y-58);g.lineTo(x+46,y-20);g.fill();
+    g.fillStyle=j.vivo&&L<.7?'#ffd23f':'#2b1649';g.fillRect(x-9,y-6,18,24);
+    g.fillStyle='#fff';g.font='bold 20px sans-serif';g.fillText((j.vivo?'':'✝ ')+j.nome,x,y+54);
+    if(votos[j.id]){g.font='24px serif';g.fillText('🗳️'+votos[j.id],x,y-68)}
+    if(j.vivo&&juntos){
+      const px=500+(x-500)*.22+Math.sin(t+i)*14,py=372+(y-365)*.22+Math.cos(t*.8+i)*8;
+      g.fillStyle=j.cor;g.beginPath();g.arc(px,py,11,0,7);g.fill();g.fillStyle='#fff';g.fillRect(px-5,py-3,3,3);g.fillRect(px+2,py-3,3,3);
+    }
+  });
+}
+if(typeof Peer==='undefined')aviso('Não carregou a conexão. Confira a internet.');
+else if(sala)entrar();else inicio();
+</script>
+</body>
+</html>
